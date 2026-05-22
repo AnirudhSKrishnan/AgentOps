@@ -1,0 +1,19 @@
+server:
+  port: "8080"
+  read_timeout: 15s
+  write_timeout: 60s
+
+policy:
+  file: configs/policy.yaml
+
+approval:
+  ttl: 30m
+
+kubernetes:
+  namespace: default
+  # kubeconfig: ~/.kube/config   # omit to use in-cluster service account
+
+tracing:
+  # Set to your OpenTelemetry Collector address
+  otlp_endpoint: ""   # e.g. "otel-collector.monitoring:4318"
+  service_name: k8s-ai-gateway

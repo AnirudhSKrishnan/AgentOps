@@ -1,0 +1,35 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ai-gateway
+  namespace: ai-gateway
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ai-gateway
+rules:
+  # read-only on most resources
+  - apiGroups: ["", "apps", "batch"]
+    resources:
+      - pods
+      - deployments
+      - replicasets
+      - statefulsets
+      - daemonsets
+      - services
+      - configmaps
+      - events
+    verbs: ["get", "list", "watch"]
+  # logs
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  # apply manifests (write path — gated by gateway approval policy)
+  - apiGroups: ["", "apps"]
+    resources: ["deployments", "configmaps"]
+    verbs: ["create", "update", "patch"]
+  # rollbacks
+  - apiGroups: ["apps"]
+    resources: ["deployments/rollback"]
+    verbs: ["create", "update"]

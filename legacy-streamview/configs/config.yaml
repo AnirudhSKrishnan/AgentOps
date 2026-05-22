@@ -1,0 +1,14 @@
+engine:
+  top_k: 10
+  window_size: 5m
+  bucket_size: 10s
+  channel_buffer: 65536
+
+benchmark:
+  events: 500000
+  producers: 16
+  query_samples: 2000
+
+snapshot:
+  path: snapshot.json
+  interval: 30s

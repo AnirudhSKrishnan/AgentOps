@@ -1,0 +1,297 @@
+============================================================
+HOW TO APPROACH THIS PROJECT
+A guide for people who know programming basics but are new
+to Go and/or streaming systems
+============================================================
+
+This guide is meant to be read before you start touching the
+code. It explains the "why" behind each piece so the code
+makes sense when you open it, rather than being a mystery.
+
+------------------------------------------------------------
+PART 1 — WHAT PROBLEM ARE WE ACTUALLY SOLVING?
+------------------------------------------------------------
+
+Imagine you're running a website and you want to answer the
+question: "what are the 10 most-clicked URLs in the last 5
+minutes?" in real time.
+
+The naive approach is: store every click in a database, then
+run a SQL query. That works at small scale but falls apart at
+high volume — you can't run GROUP BY on a million rows per
+second without dedicated hardware.
+
+The smarter approach is: maintain the answer *as events
+arrive*, so queries just read a pre-computed result. That's
+a "materialized view" — instead of computing on read, you
+compute on write and keep the result ready.
+
+This project builds the write-side of that system.
+
+------------------------------------------------------------
+PART 2 — GO CONCEPTS YOU NEED TO KNOW FIRST
+------------------------------------------------------------
+
+If you've used Python, JavaScript, Java, etc., here's a
+quick translation for the Go-specific things you'll see:
+
+GOROUTINES
+  Think of them as really cheap threads. You launch one with
+  "go someFunction()". The runtime can run thousands of them
+  without significant overhead. In this project, each event
+  producer is a goroutine, and there's one consumer goroutine
+  that processes events from the channel.
+
+CHANNELS
+  A channel is a pipe between goroutines. One goroutine puts
+  something in, another takes it out. If the channel has a
+  buffer (like a queue), the sender doesn't block until the
+  queue is full. This is the main way goroutines communicate
+  without shared memory.
+
+    ch := make(chan string, 1000)  // buffered channel of strings
+    ch <- "hello"                  // send (non-blocking if space)
+    msg := <-ch                    // receive
+
+  In this project, events flow from producers into a channel,
+  and the ingester goroutine drains them one at a time.
+
+STRUCTS AND METHODS
+  Go doesn't have classes, but you can attach methods to
+  structs. A method looks like:
+
+    func (t *TopK) Add(url string) { ... }
+
+  The "(t *TopK)" part means "this method belongs to TopK,
+  and t is the receiver (like 'self' or 'this')". The star
+  means it can modify the struct.
+
+INTERFACES
+  Go uses structural typing — if your type has the right
+  methods, it satisfies an interface automatically. You'll see
+  this in the heap implementation:
+
+    type minHeap []URLCount
+
+  And then a bunch of methods (Len, Less, Swap, Push, Pop)
+  are defined on it. Once those exist, Go's "container/heap"
+  package can use it as a heap without any explicit declaration.
+
+MUTEX (sync.Mutex / sync.RWMutex)
+  When multiple goroutines share data, you need a lock to
+  prevent races. A Mutex is a simple lock. An RWMutex is
+  smarter: multiple goroutines can read at the same time, but
+  only one can write (and writing blocks all readers).
+
+  In TopK: writes (Add) use a plain Lock(), reads (Query) use
+  RLock(). This lets many concurrent queries run in parallel.
+
+DEFER
+  "defer someFunc()" means "run this when the function exits,
+  no matter how". Used constantly for cleanup:
+
+    func (t *TopK) Query() []URLCount {
+        t.mu.RLock()
+        defer t.mu.RUnlock()  // always releases the lock
+        ...
+    }
+
+------------------------------------------------------------
+PART 3 — THE ARCHITECTURE (READ THIS CAREFULLY)
+------------------------------------------------------------
+
+Here's the data flow:
+
+  [Producers] --> channel --> [Ingester goroutine]
+                                      |
+                          +-----------+-----------+
+                          |                       |
+                       [TopK tracker]      [Sliding window]
+                          |                       |
+                     (in-memory map)       (bucketed map)
+                          |
+                    [Snapshot file]  <-- saved on shutdown
+                          |
+                    loaded on startup (replay)
+
+The key insight is that the ingester goroutine is the only
+thing that writes to TopK and the sliding window. Queries
+(reads) come from outside and use a read-lock, but writes are
+single-threaded. This avoids a lot of lock contention.
+
+------------------------------------------------------------
+PART 4 — EACH COMPONENT EXPLAINED
+------------------------------------------------------------
+
+EVENTS (internal/events/event.go)
+  Just a struct. A ClickEvent has a URL, a user ID, and a
+  timestamp in nanoseconds. Nothing fancy here — it's the
+  data that flows through the whole system.
+
+TOP-K TRACKER (internal/topk/topk.go)
+  This is the most algorithmically interesting part.
+
+  The goal: track the K highest-count URLs out of potentially
+  millions.
+
+  The data structure:
+  - A map[string]int: maps every URL to its total click count.
+    This is O(1) to update.
+  - A min-heap of size K: used only at query time to find the
+    top K entries efficiently.
+
+  Why a min-heap specifically?
+  A max-heap would give you the biggest item. A min-heap gives
+  you the smallest. When you're building a "top 10" list, you
+  keep a min-heap of size 10. For each URL in the map, if its
+  count beats the heap's minimum (the weakest item in your
+  current top 10), you swap it in. At the end, your heap
+  contains exactly the top 10. This is O(n log K), which is
+  much better than sorting the whole map (O(n log n)) when K
+  is small.
+
+  At write time (Add): just increment the map. O(1). No heap
+  touched.
+  At query time (Query): scan the map, maintain a heap of K
+  items. Return them sorted.
+
+SLIDING WINDOW (internal/window/window.go)
+  Goal: answer "what are the counts for the last 5 minutes?"
+
+  Approach — bucket aggregation:
+  - Divide time into fixed-size buckets (e.g., 10 seconds each)
+  - Each bucket is a map of URL -> count for that time slice
+  - When querying, sum up all non-expired buckets
+  - "Evict" buckets older than the window size
+
+  Example with 5-minute window and 10-second buckets:
+  There are at most 30 buckets alive at any time (5*60/10=30).
+  Each event goes into one bucket based on its timestamp.
+  If you query at 12:07:00, buckets from before 12:02:00 are
+  discarded. You sum the rest.
+
+  The trade-off: events in a partial bucket at the edge of the
+  window might be included or excluded slightly imprecisely.
+  For a "trending pages" feature, that's completely acceptable.
+
+INGESTER (internal/ingestion/ingester.go)
+  The coordinator. It:
+  1. Holds the buffered channel that producers write to
+  2. Starts a goroutine that reads from the channel and calls
+     Add on both TopK and the window
+  3. Exposes Submit() for producers and Query* methods for readers
+  4. Tracks how many events were ingested vs. dropped (dropped
+     means the buffer was full and we couldn't keep up)
+
+SNAPSHOT (internal/snapshot/snapshot.go)
+  Serializes the URL count map to a JSON file using an atomic
+  rename: write to a temp file, then rename to the real path.
+  This guarantees the file is never partially written — you
+  either get the old version or the new one, never a corrupt
+  mix of both.
+
+  On startup, main.go checks if snapshot.json exists. If it
+  does, it loads it and calls RestoreCounts to seed the TopK
+  tracker. This is the "replay" part — you don't replay raw
+  events, you replay the aggregated state.
+
+BENCHMARK (internal/benchmark/benchmark.go)
+  Runs N goroutines that each submit M events with random URLs.
+  Then runs K query calls and records how long each takes.
+  Reports p50, p95, p99, and max latency.
+
+  p95 means: "95% of queries finished in this time or less."
+  It's more useful than average because it ignores the fastest
+  95% and shows you the slower tail.
+
+MAIN (cmd/engine/main.go)
+  Wires everything together:
+  1. Create an ingester
+  2. Load snapshot if present
+  3. Start ingester
+  4. Register SIGINT/SIGTERM handler to save snapshot on exit
+  5. Run benchmark
+  6. Print results
+  7. Save snapshot
+
+------------------------------------------------------------
+PART 5 — WHERE TO START READING THE CODE
+------------------------------------------------------------
+
+Recommended order:
+
+1. internal/events/event.go        -- 5 lines, understand the data shape
+2. internal/topk/topk.go           -- the core algorithm
+3. internal/window/window.go       -- simpler than it looks
+4. internal/ingestion/ingester.go  -- see how they're connected
+5. internal/snapshot/snapshot.go   -- straightforward JSON I/O
+6. internal/benchmark/benchmark.go -- how we measure performance
+7. cmd/engine/main.go              -- the full picture
+
+Don't try to understand everything at once. Read events.go and
+topk.go first. Run the program. Watch the output. Then go
+back and trace the code path for a single event from Submit()
+through to the query result.
+
+------------------------------------------------------------
+PART 6 — HOW TO EXPERIMENT
+------------------------------------------------------------
+
+Things you can change without breaking anything:
+
+  In cmd/engine/main.go:
+  - Change topK from 10 to 3 or 50 — see how results differ
+  - Change windowSize to 1*time.Minute
+  - Change the benchmark call: try 1_000_000 events and 32 producers
+
+  In internal/topk/topk.go:
+  - Add a fmt.Println in Add() to see every event arriving
+    (will be very spammy, but educational)
+
+  In internal/window/window.go:
+  - Change the evict() logic to see what happens to bucket count
+
+Things to try building on your own once you're comfortable:
+  - An HTTP server with /topk and /window endpoints
+  - Reading events from a file instead of generating them
+  - Periodic auto-snapshot every 30 seconds (use a ticker)
+  - Expose a /stats endpoint showing ingested/dropped counts
+
+------------------------------------------------------------
+PART 7 — COMMON GO ERRORS AND WHAT THEY MEAN
+------------------------------------------------------------
+
+"undefined: X"
+  You're using something from another package without importing
+  it, or you misspelled something.
+
+"cannot use X as type Y"
+  Go is strictly typed. If a function expects int64 and you
+  pass int, you need an explicit cast: int64(myInt)
+
+"deadlock detected"
+  Two goroutines are each waiting for the other to release a
+  lock. Usually means a Lock() was called twice without an
+  Unlock() in between. Check your defer statements.
+
+"race condition detected" (with -race flag)
+  Two goroutines read/write the same data without locking.
+  go run -race ./cmd/engine will catch these.
+
+"index out of range"
+  You accessed a slice at an index that doesn't exist.
+  Check boundary conditions in your loops.
+
+------------------------------------------------------------
+PART 8 — RUNNING COMMANDS
+------------------------------------------------------------
+
+  go run ./cmd/engine          run the program
+  go build ./cmd/engine        compile to a binary
+  go test ./...                run all tests
+  go run -race ./cmd/engine    run with race detector on
+
+The -race flag is slow but catches data races that only show
+up sometimes. Good habit to run it occasionally.
+
+============================================================

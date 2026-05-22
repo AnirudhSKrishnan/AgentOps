@@ -1,0 +1,52 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ai-gateway-policy
+  namespace: ai-gateway
+data:
+  policy.yaml: |
+    policies:
+      - name: deny-all
+        subjects: ["*"]
+        tools: ["*"]
+        allow: false
+
+      - name: dev-read
+        subjects: ["group:developers"]
+        tools:
+          - kubectl-get
+          - kubectl-describe
+          - kubectl-logs
+        allow: true
+        require_approval: false
+
+      - name: sre-apply
+        subjects: ["group:sre"]
+        tools:
+          - kubectl-get
+          - kubectl-describe
+          - kubectl-logs
+          - kubectl-apply
+          - kubectl-rollout
+        allow: true
+        require_approval: true
+        approvers: ["group:senior-sre"]
+
+      - name: sre-rollback-no-approval
+        subjects: ["group:sre"]
+        tools:
+          - kubectl-rollback
+          - deploy-rollback
+        allow: true
+        require_approval: false
+
+      - name: senior-sre-all
+        subjects: ["group:senior-sre"]
+        tools: ["*"]
+        allow: true
+        require_approval: false
+
+      - name: deny-delete
+        subjects: ["*"]
+        tools: ["kubectl-delete"]
+        allow: false

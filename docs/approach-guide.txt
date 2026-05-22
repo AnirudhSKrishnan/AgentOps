@@ -1,0 +1,348 @@
+============================================================
+HOW TO APPROACH THIS PROJECT — AGENTOPS GATEWAY
+For people who know programming basics but are new to Go,
+Kubernetes, and distributed systems
+============================================================
+
+Read this before you open any .go file. The concepts here
+will make the code feel obvious instead of confusing.
+
+------------------------------------------------------------
+PART 1 — WHAT PROBLEM ARE WE SOLVING?
+------------------------------------------------------------
+
+AI agents (LLMs with tool use) can be told to call functions.
+In an operations setting those functions are things like:
+
+  check_health      — is this service healthy?        (safe, read)
+  get_pod_logs      — pull recent logs                 (safe, read)
+  query_metrics     — query a metrics backend          (safe, read)
+  deploy_service    — ship a new version               (risky, write)
+  rollback_release  — revert to the previous version   (emergency)
+  create_incident   — open an incident ticket          (write)
+
+If you let an AI call these freely, a hallucination or a bad
+prompt could take down production. So we don't. Every tool
+call goes through a GATEWAY — a single chokepoint that decides
+what is allowed, what needs a human, and records everything.
+
+THE PIPELINE
+Each tool call flows through the same stages:
+
+  agent
+    │
+    ▼
+  [authenticate]  who is calling?              (planned)
+    │
+    ▼
+  [authorize]     are they allowed this tool?  (DONE — policy engine)
+    │
+    ▼
+  [validate]      are the parameters sane?     (planned)
+    │
+    ▼
+  [rate-limit]    are they calling too much?   (planned)
+    │
+    ▼
+  [approve?]      does a human need to sign off?(DONE — approval store)
+    │
+    ▼
+  [execute]       run it against the cluster   (DONE — kubectl)
+    │
+    ▼
+  result + audit log + distributed trace at every stage (DONE)
+
+"DONE" means it's implemented today. "planned" means the stage
+is part of the design but not yet wired into code — a good place
+to contribute. Read-only tools pass straight through; write
+tools stop at the approval gate.
+
+NAMING NOTE
+The verb tool names above (deploy_service, rollback_release, …)
+are the TARGET API. The code today still uses kubectl-flavored
+ids — kubectl-get, kubectl-apply, kubectl-rollout, kubectl-
+rollback, kubectl-logs — in internal/mcp/types.go, configs/
+policy.yaml, and the executor in internal/api/handlers.go.
+Renaming them to the verbs is a planned follow-up. When you run
+the examples, use the kubectl-* ids because those are what the
+running code matches on.
+
+------------------------------------------------------------
+PART 2 — WHAT IS MCP?
+------------------------------------------------------------
+
+MCP stands for Model Context Protocol — a convention for how
+AI agents describe tool calls. A tool call looks like:
+
+  {
+    "id": "call-001",
+    "tool": "kubectl-apply",
+    "caller_id": "agent-alice",
+    "caller_group": "sre",
+    "parameters": { "namespace": "prod", "manifest": "..." }
+  }
+
+We use this shape for our API because it's what AI agent
+frameworks send. internal/mcp/types.go defines it in Go, along
+with the registry of tool names the gateway recognises.
+
+------------------------------------------------------------
+PART 3 — WHAT IS RBAC? (THE AUTHORIZE STAGE)
+------------------------------------------------------------
+
+RBAC = Role-Based Access Control. Instead of giving individual
+users permissions, you give permissions to roles (groups) and
+put users in groups.
+
+Example:
+  group "developers" can: read pods, read logs
+  group "sre"        can: reads + apply manifests (with approval)
+  group "senior-sre" can: everything, no approval needed
+
+configs/policy.yaml defines these rules. The policy engine reads
+the file at startup and answers: "can a member of 'sre' use
+'kubectl-apply'?"
+
+The rules are ordered, and the LAST matching rule wins. This is
+deliberate: put a default "deny everything" at the top, then add
+exceptions below it. If two rules overlap, the lower one wins.
+
+See: internal/policy/policy.go
+
+------------------------------------------------------------
+PART 4 — THE APPROVAL FLOW (THE APPROVE STAGE)
+------------------------------------------------------------
+
+When a tool call requires approval, the flow looks like this:
+
+  Agent                Gateway               Approver (human)
+    |                     |                       |
+    |-- POST /invoke ----> |                       |
+    |                     | (creates approval req) |
+    |<-- 202 Accepted ---- |                       |
+    |   approval_id: apr-1 |                       |
+    |                     |                       |
+    |             [approver is notified somehow]   |
+    |                     |                       |
+    |                     | <-- POST /approve ---- |
+    |                     | (executes kubectl)     |
+    |                     |                       |
+
+The key insight: the original caller gets a 202 (accepted but
+not done yet). The approval is a SEPARATE request from a
+different identity — the human approver.
+
+The approval id is just "apr-" + the original call id, so a call
+with "id":"2" produces approval "apr-2".
+
+State machine for an approval:
+  PENDING → APPROVED → EXECUTED
+          → REJECTED
+          → EXPIRED   (if nobody acts within the TTL, default 30m)
+
+See: internal/approval/workflow.go
+
+------------------------------------------------------------
+PART 5 — WHAT IS KUBERNETES (K8s)? (THE EXECUTE STAGE)
+------------------------------------------------------------
+
+Kubernetes runs containers at scale. You describe what you want
+("run 3 copies of my app") and Kubernetes makes it happen and
+keeps it running.
+
+Key concepts:
+  Pod         — a running container (or a few)
+  Deployment  — manages pods: how many, which image, update strategy
+  Service     — a stable network address in front of pods
+  Namespace   — a logical partition separating workloads
+  ConfigMap   — configuration data pods can read
+  RBAC        — who can do what to which resources
+
+"kubectl" is the command-line tool for Kubernetes. Our deploy
+controller (internal/deploy/controller.go) just runs kubectl via
+os/exec — it does NOT use a Go Kubernetes client library. That's
+deliberate: kubectl is well-tested, and shelling out is simpler
+than pulling in the whole client-go dependency tree.
+
+------------------------------------------------------------
+PART 6 — GO CONCEPTS YOU NEED
+------------------------------------------------------------
+
+GOROUTINES & CHANNELS (concurrency)
+  A goroutine is a lightweight thread. "go f()" starts one.
+  Channels pass data between goroutines safely. Here they're
+  used in main.go for graceful shutdown (listening for Ctrl+C
+  on a channel).
+
+INTERFACES
+  In Go, if your type has the right methods, it satisfies an
+  interface automatically — no "implements" keyword. The
+  http.Handler interface is just:
+    type Handler interface { ServeHTTP(ResponseWriter, *Request) }
+  Any struct with a ServeHTTP method is an http.Handler.
+
+STRUCTS AND METHODS
+  Go has no classes. You define a struct and attach methods:
+    type Engine struct { rules []Rule }
+    func (e *Engine) Evaluate(caller, group, tool string) Decision { ... }
+  The "(e *Engine)" is the "receiver" — how Go knows which
+  struct the method belongs to.
+
+ERROR HANDLING
+  No exceptions. Functions return an error value:
+    result, err := someFunction()
+    if err != nil { /* handle it */ }
+  Verbose but explicit. You'll see it everywhere.
+
+CONTEXT (context.Context)
+  Carries deadlines, cancellation, and request-scoped values
+  (like trace ids) through a call chain. Most functions here take
+  a ctx as their first argument.
+
+DEFER
+  "defer f()" runs f() when the function returns, no matter how:
+    mu.Lock()
+    defer mu.Unlock()  // always runs, even on panic
+
+------------------------------------------------------------
+PART 7 — WHAT IS OPENTELEMETRY? (THE OBSERVE STAGE)
+------------------------------------------------------------
+
+OpenTelemetry (OTel) is a standard for observability covering
+traces, metrics, and logs. This project uses TRACES. A trace is
+a tree of spans; each span is one operation:
+
+  [invoke_tool]                <- root span
+      [policy check]
+      [approve]  or  [execute_tool]
+                          [kubectl-apply]
+
+In Grafana you see these as a waterfall — exactly where time was
+spent and where errors happened. The trace propagates across
+network calls via the "traceparent" HTTP header, so if an agent
+already has a trace running, the gateway joins it and the whole
+flow shows up as one end-to-end trace.
+
+A collector receives traces from the gateway and forwards them to
+storage (Grafana Tempo here). Set OTEL_EXPORTER_OTLP_ENDPOINT to
+turn it on.
+
+------------------------------------------------------------
+PART 8 — THE AUDIT LOG (ALSO OBSERVE)
+------------------------------------------------------------
+
+The audit log is SEPARATE from traces. Traces are for debugging
+performance and errors. The audit log is for security and
+compliance: who did what, when, and was it approved?
+
+Each line is one JSON object on stdout:
+  {"time":"...","event":"approved","approver_id":"carol","call_id":"2"}
+
+Ship it to any log aggregator (Splunk, Loki, Elasticsearch) for
+alerting and querying.
+
+See: internal/audit/logger.go
+
+------------------------------------------------------------
+PART 9 — THE CI/CD PIPELINES
+------------------------------------------------------------
+
+CI (continuous integration): every push runs the tests and checks
+the code compiles. Catches mistakes fast.
+
+CD (continuous deployment): a git tag like "v1.2.3" builds a
+Docker image, pushes it to the registry, and tells Kubernetes to
+deploy it as a rolling update — new pods start before old ones
+stop, so no downtime. If new pods fail their health checks, the
+pipeline's rollback step fires automatically.
+
+Both pipelines live in .github/workflows/.
+
+------------------------------------------------------------
+PART 10 — WHERE TO START READING
+------------------------------------------------------------
+
+Recommended order:
+
+  1. configs/policy.yaml             the rules that drive everything
+  2. internal/mcp/types.go           the data shapes + tool registry
+  3. internal/policy/policy.go       how rules are evaluated
+  4. internal/approval/workflow.go   the approval state machine
+  5. internal/audit/logger.go        how events are recorded
+  6. internal/deploy/controller.go   how kubectl is called
+  7. internal/api/handlers.go        HTTP layer — ties it together
+  8. cmd/gateway/main.go             startup sequence
+
+Then look at the k8s/ manifests for how it deploys, and finally
+.github/workflows/ for CI/CD.
+
+------------------------------------------------------------
+PART 11 — HOW TO EXPERIMENT
+------------------------------------------------------------
+
+Safe experiments (no cluster needed):
+
+  Start the server:
+    go run ./cmd/gateway
+
+  Try a denied tool call (expect 403):
+    curl -s -X POST localhost:8080/v1/tools/invoke \
+      -H 'Content-Type: application/json' \
+      -d '{"id":"x","tool":"kubectl-delete","caller_id":"alice","caller_group":"developers"}' | jq
+
+  Add a new rule to configs/policy.yaml, restart, and watch your
+  new rule take effect (the engine re-reads the file on startup).
+
+  Change the approval TTL in cmd/gateway/main.go from 30 minutes
+  to a few seconds, then watch a pending approval expire.
+
+Good first contributions (the "planned" stages):
+  - Add parameter validation before execute (the validate stage)
+  - Add a per-caller rate limiter (the rate-limit stage)
+  - Rename the kubectl-* tool ids to the verb API
+    (deploy_service, rollback_release, get_pod_logs, check_health,
+     query_metrics, create_incident) across mcp, policy, and the
+     executor switch in handlers.go
+
+With a cluster (kind or minikube locally):
+    kind create cluster
+    go run ./cmd/gateway
+    # tool calls now actually reach Kubernetes
+
+------------------------------------------------------------
+PART 12 — COMMON GO ERRORS
+------------------------------------------------------------
+
+"undefined: X"
+  Using something without importing it. Add it to the import
+  block at the top of the file.
+
+"cannot use X as type Y"
+  Go is strict about types. Use an explicit conversion:
+  int64(myIntValue) or string(myByteSlice)
+
+"deadlock!" or tests hang
+  A goroutine is waiting on a lock or channel that never frees.
+  Check for a missing Unlock() or an unread channel.
+
+"nil pointer dereference"
+  You used a pointer that was never set. Check if a function
+  returned (nil, err) and you used the nil result anyway.
+
+"go: module not found"
+  Run: go mod tidy   (fetches deps, syncs go.sum)
+
+------------------------------------------------------------
+PART 13 — RUNNING COMMANDS
+------------------------------------------------------------
+
+  go run ./cmd/gateway     run the server
+  go build ./...           compile everything (catches errors)
+  go test ./...            run tests
+  go test -race ./...      run tests with the race detector
+  go mod tidy              fetch deps and sync go.sum
+  go vet ./...             check for common mistakes
+  make run                 same as go run, via the Makefile
+  make test                same as go test -race
+
+============================================================

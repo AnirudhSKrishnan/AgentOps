@@ -1,0 +1,56 @@
+# RBAC policy for the AI tool-execution gateway.
+# Rules are evaluated top-to-bottom; the LAST matching rule wins.
+# Subjects: "user:<id>", "group:<name>", or "*" (wildcard)
+# Tools:    exact tool name or "*"
+
+policies:
+  # default: deny everything not explicitly allowed
+  - name: deny-all
+    subjects: ["*"]
+    tools: ["*"]
+    allow: false
+
+  # developers can read/describe/log — no approval needed
+  - name: dev-read
+    subjects: ["group:developers"]
+    tools:
+      - kubectl-get
+      - kubectl-describe
+      - kubectl-logs
+    allow: true
+    require_approval: false
+
+  # SREs can do everything reads do, plus apply manifests with approval
+  - name: sre-apply
+    subjects: ["group:sre"]
+    tools:
+      - kubectl-get
+      - kubectl-describe
+      - kubectl-logs
+      - kubectl-apply
+      - kubectl-rollout
+    allow: true
+    require_approval: true
+    approvers: ["group:senior-sre"]
+
+  # SREs can rollback without approval (emergency path)
+  - name: sre-rollback-no-approval
+    subjects: ["group:sre"]
+    tools:
+      - kubectl-rollback
+      - deploy-rollback
+    allow: true
+    require_approval: false
+
+  # senior SREs can do everything without approval
+  - name: senior-sre-all
+    subjects: ["group:senior-sre"]
+    tools: ["*"]
+    allow: true
+    require_approval: false
+
+  # nobody can delete — hard block regardless of group
+  - name: deny-delete
+    subjects: ["*"]
+    tools: ["kubectl-delete"]
+    allow: false

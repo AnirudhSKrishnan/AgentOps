@@ -1,0 +1,90 @@
+{
+  "title": "AI Gateway Overview",
+  "uid": "ai-gateway-overview",
+  "schemaVersion": 38,
+  "version": 1,
+  "refresh": "10s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Tool Invocations by Decision",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "datasource": "Tempo",
+      "targets": [
+        {
+          "queryType": "traceql",
+          "query": "{ name=\"invoke_tool\" } | count() by (span.decision)"
+        }
+      ],
+      "description": "Count of tool calls split by allow / deny / pending_review"
+    },
+    {
+      "id": 2,
+      "title": "Request Latency p95 (ms)",
+      "type": "gauge",
+      "gridPos": { "x": 12, "y": 0, "w": 6, "h": 8 },
+      "datasource": "Tempo",
+      "targets": [
+        {
+          "queryType": "traceql",
+          "query": "{ name=\"invoke_tool\" } | quantile_over_time(duration, 0.95)"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Pending Approvals",
+      "type": "stat",
+      "gridPos": { "x": 18, "y": 0, "w": 6, "h": 8 },
+      "datasource": "Tempo",
+      "targets": [
+        {
+          "queryType": "traceql",
+          "query": "{ span.event=\"approval_sent\" } | count()"
+        }
+      ],
+      "description": "Total approval requests queued in the current time window"
+    },
+    {
+      "id": 4,
+      "title": "Trace Explorer",
+      "type": "traces",
+      "gridPos": { "x": 0, "y": 8, "w": 24, "h": 12 },
+      "datasource": "Tempo",
+      "targets": [
+        {
+          "queryType": "traceql",
+          "query": "{ .service.name=\"k8s-ai-gateway\" }"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Errors (last 1h)",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 20, "w": 12, "h": 6 },
+      "datasource": "Tempo",
+      "targets": [
+        {
+          "queryType": "traceql",
+          "query": "{ .service.name=\"k8s-ai-gateway\" && status=error } | count()"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Top Tools Called",
+      "type": "barchart",
+      "gridPos": { "x": 12, "y": 20, "w": 12, "h": 6 },
+      "datasource": "Tempo",
+      "targets": [
+        {
+          "queryType": "traceql",
+          "query": "{ name=\"execute_tool\" } | count() by (span.tool)"
+        }
+      ]
+    }
+  ]
+}

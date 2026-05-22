@@ -1,0 +1,48 @@
+name: Deploy
+
+on:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  deploy:
+    name: Deploy to cluster
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v3
+        with:
+          version: "v1.29.0"
+
+      - name: Configure kubeconfig
+        run: |
+          mkdir -p ~/.kube
+          echo "${{ secrets.KUBECONFIG }}" > ~/.kube/config
+          chmod 600 ~/.kube/config
+
+      - name: Update image tag
+        run: |
+          TAG=${GITHUB_REF_NAME}
+          kubectl set image deployment/ai-gateway \
+            gateway=ghcr.io/${{ github.repository_owner }}/k8s-ai-gateway:${TAG} \
+            -n ai-gateway
+
+      - name: Wait for rollout
+        run: kubectl rollout status deployment/ai-gateway -n ai-gateway --timeout=5m
+
+      - name: Verify health
+        run: |
+          kubectl run health-check --rm -i --restart=Never \
+            --image=curlimages/curl:8.6.0 \
+            -- curl -sf http://ai-gateway.ai-gateway/v1/health
+
+      - name: Rollback on failure
+        if: failure()
+        run: |
+          echo "Deployment failed — rolling back"
+          kubectl rollout undo deployment/ai-gateway -n ai-gateway
+          kubectl rollout status deployment/ai-gateway -n ai-gateway --timeout=2m
