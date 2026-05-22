@@ -214,7 +214,3 @@ Not done yet (rough edges):
 - `kubectl-exec` is registered but not implemented; no mTLS between gateway and callers.
 
 ---
-
-## A note on `legacy-streamview/`
-
-This repo previously held an unrelated project — `streamview`, a streaming materialized-view engine. It's been moved into `legacy-streamview/` so the gateway can own the root. It's a separate Go module and has nothing to do with the gateway. Delete the folder when you're sure you don't want it.
