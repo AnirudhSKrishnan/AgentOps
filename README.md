@@ -130,6 +130,7 @@ k8s/
   gateway/           Deployment, Service, ConfigMap
   rbac/              ServiceAccount, ClusterRole, ClusterRoleBinding
   monitoring/        OTel Collector + Grafana
+terraform/            Kubernetes resources managed with Terraform
 dashboards/          Grafana dashboard JSON (gateway-overview)
 .github/workflows/   CI (test + Docker build) and deploy (tag-triggered rollout)
 docs/                approach-guide.txt — read this first if you're new to Go/K8s
@@ -189,13 +190,30 @@ The audit log is newline-delimited JSON on stdout — separate from traces, mean
 
 ## Deploying to Kubernetes
 
+Use either Terraform or the raw manifests for a given cluster. Do not manage the same resources with both methods.
+
+### Terraform
+
+Terraform uses the active kubeconfig context unless `kube_context` is set.
+
+```bash
+cp terraform/terraform.tfvars.example terraform/terraform.tfvars
+make terraform-init
+make terraform-plan
+make terraform-apply
+```
+
+Set `image` in `terraform/terraform.tfvars` when deploying a specific release tag.
+
+### Raw manifests
+
 ```bash
 make deploy       # apply RBAC + gateway manifests, wait for rollout
 make monitoring   # install OTel Collector + Grafana
 make rollback     # roll the gateway back one revision
 ```
 
-CI (`ci.yaml`) runs `go test -race` and builds a Docker image on every push to main. Deploy (`deploy.yaml`) triggers on `v*` tags, updates the image, waits for the rollout, and auto-rolls back on failure.
+CI runs the Go checks, validates Terraform, and publishes `latest` plus a commit tag on pushes to `main`. Pushing a `v*` tag validates the release, publishes that tag, deploys it, checks the health endpoint, and rolls back a failed rollout.
 
 ---
 

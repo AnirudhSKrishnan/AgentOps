@@ -24,10 +24,10 @@ var tracer = tracing.Tracer("api")
 
 // Handler wires the HTTP routes to the core services.
 type Handler struct {
-	policy   *policy.Engine
+	policy    *policy.Engine
 	approvals *approval.Store
-	audit    *audit.Logger
-	deploy   *deploy.Controller
+	audit     *audit.Logger
+	deploy    *deploy.Controller
 }
 
 func New(p *policy.Engine, a *approval.Store, al *audit.Logger, d *deploy.Controller) *Handler {

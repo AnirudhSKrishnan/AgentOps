@@ -23,7 +23,7 @@ func main() {
 
 	// tracing
 	otlpEndpoint := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
-	shutdown, err := tracing.Init(ctx, "k8s-ai-gateway", otlpEndpoint)
+	shutdown, err := tracing.Init(ctx, "agentops", otlpEndpoint)
 	if err != nil {
 		log.Fatalf("tracing init: %v", err)
 	}
@@ -67,7 +67,7 @@ func main() {
 		_ = srv.Shutdown(ctx)
 	}()
 
-	log.Printf("k8s-ai-gateway listening on %s", addr)
+	log.Printf("agentops listening on %s", addr)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("server: %v", err)
 	}

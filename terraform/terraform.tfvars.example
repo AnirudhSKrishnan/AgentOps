@@ -1,0 +1,4 @@
+# kube_context  = "production"
+# image         = "ghcr.io/anirudhskrishnan/agentops:v1.0.0"
+# replicas      = 3
+# otel_endpoint = "http://otel-collector.monitoring:4318"

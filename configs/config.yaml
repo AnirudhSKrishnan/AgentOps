@@ -16,4 +16,4 @@ kubernetes:
 tracing:
   # Set to your OpenTelemetry Collector address
   otlp_endpoint: ""   # e.g. "otel-collector.monitoring:4318"
-  service_name: k8s-ai-gateway
+  service_name: agentops

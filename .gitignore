@@ -1,4 +1,15 @@
 todo.md
 CLAUDE.md
 .claude
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+crash.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
 .gitignore

@@ -32,14 +32,14 @@ const (
 
 // KnownTools is the registry of tool names the gateway recognises.
 var KnownTools = map[string]string{
-	"kubectl-get":         "Read Kubernetes resources",
-	"kubectl-describe":    "Describe a Kubernetes resource",
-	"kubectl-apply":       "Apply a manifest to the cluster",
-	"kubectl-rollout":     "Manage a deployment rollout",
-	"kubectl-rollback":    "Roll back a deployment to the previous revision",
-	"kubectl-delete":      "Delete a Kubernetes resource",
-	"kubectl-logs":        "Stream pod logs",
-	"kubectl-exec":        "Execute a command in a container",
-	"deploy-promote":      "Promote an image tag to an environment",
-	"deploy-rollback":     "Trigger a full environment rollback",
+	"kubectl-get":      "Read Kubernetes resources",
+	"kubectl-describe": "Describe a Kubernetes resource",
+	"kubectl-apply":    "Apply a manifest to the cluster",
+	"kubectl-rollout":  "Manage a deployment rollout",
+	"kubectl-rollback": "Roll back a deployment to the previous revision",
+	"kubectl-delete":   "Delete a Kubernetes resource",
+	"kubectl-logs":     "Stream pod logs",
+	"kubectl-exec":     "Execute a command in a container",
+	"deploy-promote":   "Promote an image tag to an environment",
+	"deploy-rollback":  "Trigger a full environment rollback",
 }

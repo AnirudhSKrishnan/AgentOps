@@ -12,8 +12,8 @@ import (
 // and optionally requires human approval before execution.
 type Rule struct {
 	Name            string   `yaml:"name"`
-	Subjects        []string `yaml:"subjects"`        // "user:alice", "group:ops", "*"
-	Tools           []string `yaml:"tools"`           // tool names or "*"
+	Subjects        []string `yaml:"subjects"` // "user:alice", "group:ops", "*"
+	Tools           []string `yaml:"tools"`    // tool names or "*"
 	Allow           bool     `yaml:"allow"`
 	RequireApproval bool     `yaml:"require_approval"`
 	Approvers       []string `yaml:"approvers,omitempty"` // who can approve
