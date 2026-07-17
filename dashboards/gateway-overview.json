@@ -56,7 +56,7 @@
       "targets": [
         {
           "queryType": "traceql",
-          "query": "{ .service.name=\"k8s-ai-gateway\" }"
+          "query": "{ .service.name=\"agentops\" }"
         }
       ]
     },
@@ -69,7 +69,7 @@
       "targets": [
         {
           "queryType": "traceql",
-          "query": "{ .service.name=\"k8s-ai-gateway\" && status=error } | count()"
+          "query": "{ .service.name=\"agentops\" && status=error } | count()"
         }
       ]
     },

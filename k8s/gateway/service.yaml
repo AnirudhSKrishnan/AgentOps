@@ -1,20 +1,15 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: ai-gateway
-  namespace: ai-gateway
+  name: agentops
+  namespace: agentops
   labels:
-    app: ai-gateway
+    app: agentops
 spec:
   selector:
-    app: ai-gateway
+    app: agentops
   ports:
     - name: http
       port: 80
       targetPort: 8080
   type: ClusterIP
----
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: ai-gateway

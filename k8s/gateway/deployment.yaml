@@ -1,16 +1,16 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: ai-gateway
-  namespace: ai-gateway
+  name: agentops
+  namespace: agentops
   labels:
-    app: ai-gateway
+    app: agentops
     version: "0.1.0"
 spec:
   replicas: 2
   selector:
     matchLabels:
-      app: ai-gateway
+      app: agentops
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -19,18 +19,18 @@ spec:
   template:
     metadata:
       labels:
-        app: ai-gateway
+        app: agentops
       annotations:
         prometheus.io/scrape: "true"
         prometheus.io/port: "8080"
     spec:
-      serviceAccountName: ai-gateway
+      serviceAccountName: agentops
       securityContext:
         runAsNonRoot: true
         runAsUser: 65534
       containers:
         - name: gateway
-          image: ghcr.io/anirudh/k8s-ai-gateway:latest
+          image: ghcr.io/anirudhskrishnan/agentops:latest
           imagePullPolicy: Always
           ports:
             - containerPort: 8080
@@ -72,4 +72,4 @@ spec:
       volumes:
         - name: policy
           configMap:
-            name: ai-gateway-policy
+            name: agentops-policy

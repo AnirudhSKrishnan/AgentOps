@@ -1,12 +1,12 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: ai-gateway
+  name: agentops
 subjects:
   - kind: ServiceAccount
-    name: ai-gateway
-    namespace: ai-gateway
+    name: agentops
+    namespace: agentops
 roleRef:
   kind: ClusterRole
-  name: ai-gateway
+  name: agentops
   apiGroup: rbac.authorization.k8s.io

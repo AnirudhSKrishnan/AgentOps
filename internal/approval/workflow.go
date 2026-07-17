@@ -20,9 +20,9 @@ const (
 )
 
 var (
-	ErrNotFound    = errors.New("approval not found")
-	ErrAlreadyDone = errors.New("approval already resolved")
-	ErrExpired     = errors.New("approval expired")
+	ErrNotFound     = errors.New("approval not found")
+	ErrAlreadyDone  = errors.New("approval already resolved")
+	ErrExpired      = errors.New("approval expired")
 	ErrUnauthorized = errors.New("approver not in allowed list")
 )
 
@@ -33,7 +33,7 @@ type Request struct {
 	Status     Status
 	ApproverID string
 	Reason     string
-	Approvers  []string  // who is allowed to approve
+	Approvers  []string // who is allowed to approve
 	CreatedAt  time.Time
 	ExpiresAt  time.Time
 	ResolvedAt time.Time
